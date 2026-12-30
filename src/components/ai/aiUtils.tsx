@@ -470,13 +470,30 @@ export function renderMarkdown(text: string, onApplyDiff?: (filePath: string, di
   let i = 0;
   let key = 0;
 
+  /** 把链接渲染成可点的：github.com/owner/repo → 站内仓库详情页（与搜索结果卡片一致），其余外链走浏览器 */
+  const renderLink = (label: string, url: string, lk: string): React.ReactNode => {
+    const gh = url.match(/^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:[\/?#].*)?$/);
+    if (gh) {
+      const full = `${gh[1]}/${gh[2]}`;
+      return (
+        <a key={lk} href={`#/store/${full}`} className="text-primary underline underline-offset-2 break-words">{label}</a>
+      );
+    }
+    return (
+      <a key={lk} href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2 break-words">{label}</a>
+    );
+  };
+
   const renderInline = (raw: string, baseKey: number): React.ReactNode[] => {
-    const segs = raw.split(/(`[^`]*`|\*\*[^*]+\*\*)/g);
+    const segs = raw.split(/(`[^`]*`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|https?:\/\/[^\s)\]]+)/g);
     return segs.map((seg, si) => {
       if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4)
         return <strong key={`${baseKey}-b${si}`} className="font-semibold">{seg.slice(2, -2)}</strong>;
       if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2)
         return <code key={`${baseKey}-c${si}`} className="bg-muted px-1 py-0.5 rounded text-[11px] font-mono break-all">{seg.slice(1, -1)}</code>;
+      const md = seg.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+      if (md) return renderLink(md[1], md[2], `${baseKey}-l${si}`);
+      if (/^https?:\/\//.test(seg)) return renderLink(seg, seg, `${baseKey}-u${si}`);
       return seg || null;
     });
   };
@@ -587,6 +604,51 @@ export function renderMarkdown(text: string, onApplyDiff?: (filePath: string, di
             </li>
           ))}
         </ol>
+      );
+      continue;
+    }
+
+    // ── 表格（GFM pipe 表格）：让推荐结果能列成对比表 ───────────────────
+    if (
+      line.includes('|') &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes('-') &&
+      /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])
+    ) {
+      const splitRow = (row: string) =>
+        row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const header = splitRow(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+        rows.push(splitRow(lines[i]));
+        i++;
+      }
+      result.push(
+        <div key={key++} className="my-2 w-full overflow-x-auto rounded-lg border border-border">
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr className="bg-muted/60">
+                {header.map((cell, ci) => (
+                  <th key={ci} className="border-b border-border px-2 py-1.5 text-left font-medium text-muted-foreground whitespace-nowrap">
+                    {renderInline(cell, key * 100 + ci)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr key={ri} className="border-b border-border last:border-b-0">
+                  {header.map((_, ci) => (
+                    <td key={ci} className="px-2 py-1.5 align-top break-words">
+                      {renderInline(row[ci] ?? '', key * 100 + ci)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
       continue;
     }
