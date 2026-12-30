@@ -29,6 +29,15 @@ import { clearRuns, listRuns } from '@/ai-v2/runStore';
 import { clearLocalSessions, countLocalSessions } from '@/ai-v2/sessionStore';
 import { clearMemories, deleteMemory, listMemories } from '@/ai-v2/memory';
 import { SKILLS } from '@/ai-v2/skills';
+import type { AgentSkill } from '@/ai-v2/skills';
+import {
+  deleteCustomSkill,
+  installParsedSkills,
+  loadCustomSkills,
+  parseSkillMarkdown,
+  parseSkillZip,
+  saveCustomSkill,
+} from '@/ai-v2/customSkills';
 import { loadV2Settings, saveV2Settings } from '@/ai-v2/settings';
 import {
   deleteCustomCharacter,
@@ -198,6 +207,9 @@ export default function AiSettingsPage() {
     description: string;
     prompt: string;
   } | null>(null);
+  const [customSkills, setCustomSkills] = useState<AgentSkill[]>(() => loadCustomSkills(user?.login));
+  const [skillPaste, setSkillPaste] = useState('');
+  const skillFileRef = useRef<HTMLInputElement>(null);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [testResult, setTestResult] = useState('');
   const [modelsState, setModelsState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -1260,6 +1272,139 @@ export default function AiSettingsPage() {
     return (
       <div className="mx-auto min-h-full w-full max-w-2xl px-3 py-4 sm:px-4">
         <SectionHeader title={i18n.t('技能')} desc={i18n.t('按问题关键词自动加载，不一次性占用系统提示词。')} onBack={() => go('')} />
+        {/* 安装技能：支持选文件（SKILL.md / 技能包 zip）与直接粘贴 SKILL.md 内容 */}
+        <div className="mb-3 rounded-xl border border-primary/25 bg-primary/5 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{i18n.t('安装技能')}</p>
+              <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
+                {i18n.t('支持 SKILL.md 文件、技能包 zip，或直接粘贴 SKILL.md 内容（带 frontmatter 的 name/description/keywords）')}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => skillFileRef.current?.click()}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {i18n.t('选择技能文件')}
+            </Button>
+            <input
+              ref={skillFileRef}
+              type="file"
+              accept=".md,.markdown,.txt,.zip"
+              className="hidden"
+              onChange={async event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                try {
+                  const isZip = /\.zip$/i.test(file.name);
+                  const list = isZip
+                    ? parseSkillZip(new Uint8Array(await file.arrayBuffer()))
+                    : [parseSkillMarkdown(await file.text())].filter(Boolean) as ReturnType<typeof parseSkillMarkdown>[];
+                  const valid = list.filter(Boolean) as NonNullable<ReturnType<typeof parseSkillMarkdown>>[];
+                  if (!valid.length) {
+                    toast.error(i18n.t('没解析到有效技能（需含 name/description 或 # 标题）'));
+                    return;
+                  }
+                  const count = installParsedSkills(user?.login, valid);
+                  setCustomSkills(loadCustomSkills(user?.login));
+                  toast.success(count > 0 ? i18n.t('已安装 {{count}} 个技能', { count }) : i18n.t('技能已存在，未重复安装'));
+                } catch (err) {
+                  toast.error(i18n.t('技能安装失败：{{msg}}', { msg: err instanceof Error ? err.message : String(err) }));
+                }
+              }}
+            />
+          </div>
+
+          <div className="mt-2 space-y-2">
+            <Textarea
+              value={skillPaste}
+              onChange={event => setSkillPaste(event.target.value)}
+              rows={4}
+              className="text-[11px] leading-5"
+              placeholder={'---\nname: 我的技能\ndescription: 一句话说明\nkeywords: 触发词1, 触发词2\n---\n\n技能提示词正文…'}
+            />
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 text-xs"
+              disabled={!skillPaste.trim()}
+              onClick={() => {
+                const parsed = parseSkillMarkdown(skillPaste);
+                if (!parsed) {
+                  toast.error(i18n.t('解析失败：需要至少一个标题或 name，以及非空正文与关键词'));
+                  return;
+                }
+                const saved = saveCustomSkill(user?.login, parsed);
+                if (!saved) {
+                  toast.error(i18n.t('保存失败：标题、正文、关键词都不能为空'));
+                  return;
+                }
+                setCustomSkills(loadCustomSkills(user?.login));
+                setSkillPaste('');
+                toast.success(i18n.t('技能已安装'));
+              }}
+            >
+              {i18n.t('安装粘贴的技能')}
+            </Button>
+          </div>
+        </div>
+
+        {customSkills.length > 0 && (
+          <div className="mb-3 space-y-2">
+            <p className="text-[11px] font-medium text-muted-foreground">{i18n.t('已安装的技能')} · {customSkills.length}</p>
+            {customSkills.map(skill => (
+              <div key={skill.id} className="rounded-xl border border-border bg-card p-4">
+                <div className="flex items-start gap-2">
+                  <BrainCircuit className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{skill.title}</p>
+                    {skill.description && (
+                      <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{skill.description}</p>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {skill.keywords.map(keyword => (
+                        <span key={keyword} className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">{keyword}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[9px]">{i18n.t('已安装')}</Badge>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-1.5 text-[10px] text-destructive hover:text-destructive"
+                      onClick={async () => {
+                        const ok = await confirmAction({
+                          title: i18n.t('删除技能「{{name}}」？', { name: skill.title }),
+                          description: i18n.t('删除后不会再自动加载该技能。'),
+                          confirmText: i18n.t('删除'),
+                          destructive: true,
+                        });
+                        if (!ok) return;
+                        deleteCustomSkill(user?.login, skill.id);
+                        setCustomSkills(loadCustomSkills(user?.login));
+                        toast.success(i18n.t('技能已删除'));
+                      }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <p className="mb-2 text-[11px] font-medium text-muted-foreground">{i18n.t('内置技能')} · {SKILLS.length}</p>
         <div className="space-y-2">
           {SKILLS.map(skill => (
             <div key={skill.id} className="rounded-xl border border-border bg-card p-4">

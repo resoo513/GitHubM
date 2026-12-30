@@ -2,6 +2,7 @@
 import type { AgentHistoryMessage, CapabilityInfo, V2ContentPart, V2ProviderMessage } from './types';
 import { searchMemories } from './memory';
 import { selectSkills } from './skills';
+import { loadCustomSkills } from './customSkills';
 
 export interface BuiltContext {
   messages: V2ProviderMessage[];
@@ -185,7 +186,8 @@ export function buildAgentContext(params: {
   memoryEnabled?: boolean;
 }): BuiltContext {
   const budget = Math.max(6000, params.contextBudget || 32000);
-  const skills = selectSkills(params.query);
+  // 自定义技能（用户安装的）与内置技能一起参与匹配；自定义排在前面，同分优先命中用户自己的技能
+  const skills = selectSkills(params.query, 2, loadCustomSkills(params.userLogin));
   const memories = params.memoryEnabled === false
     ? []
     : searchMemories(params.userLogin, params.query, 5);

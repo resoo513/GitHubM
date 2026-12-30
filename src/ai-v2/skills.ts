@@ -127,10 +127,11 @@ export const SKILLS: AgentSkill[] = [
   },
 ];
 
-export function selectSkills(query: string, max = 2): AgentSkill[] {
+export function selectSkills(query: string, max = 2, extra: AgentSkill[] = []): AgentSkill[] {
   const text = query.toLowerCase();
   if (!text.trim()) return [];
-  const scored = SKILLS.map(skill => {
+  const pool = extra.length ? [...extra, ...SKILLS] : SKILLS;
+  const scored = pool.map(skill => {
     let score = 0;
     for (const keyword of skill.keywords) {
       if (text.includes(keyword.toLowerCase())) score += keyword.length;
@@ -139,7 +140,6 @@ export function selectSkills(query: string, max = 2): AgentSkill[] {
     for (const pattern of skill.patterns ?? []) {
       if (pattern.test(text)) score += 8;
     }
-    return { skill, score };
     return { skill, score };
   }).filter(item => item.score > 0)
     .sort((a, b) => b.score - a.score);
